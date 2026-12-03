@@ -28,15 +28,20 @@ Deploys a repo's Kestra flows and namespace files with `kestractl` and the repo'
 
 - a push to main deploys to dev, with the flows' triggers disabled, if the commit is still the tip of main
 - a pushed `v*` tag deploys to prod, if its commit is on main
-- a manual run (`workflow_dispatch`) deploys the chosen branch to dev, with triggers disabled
+- a manual run (`workflow_dispatch`) deploys the chosen branch or tag to dev, never prod, with triggers disabled
 
-Other events deploy nothing. To roll back prod, re-run an earlier tag's deploy job, or revert on main and tag that.
+Other events, branches and tags deploy nothing, whatever the calling workflow's triggers.
+
+Tags deploy in the order their tests finish, not the order they were pushed. If two tags are pushed close together and the older one's tests finish last, prod ends up on the older tag; re-run the newer tag's deploy job to fix that. To roll back prod, re-run an earlier tag's deploy job (GitHub allows that for 30 days), or revert on main and tag that.
 
 The calling repo needs:
 
 - `scripts/deploy.sh <dev|prod> [extra kestractl flows deploy flags]`, which reads its host, tenant and token from `KESTRACTL_HOST`, `KESTRACTL_TENANT` and `KESTRACTL_TOKEN`
-- GitHub environments `dev` and `prod`, each with the variables `KESTRA_HOST` and `KESTRA_TENANT` and the secret `KESTRA_API_TOKEN`
+- GitHub environments `dev` and `prod`, each with the variables `KESTRA_HOST` and `KESTRA_TENANT` and the secret `KESTRA_API_TOKEN`. The deploy fails early, naming what's missing, if any of these is empty.
 - `secrets: inherit` on the calling job, so the environment's `KESTRA_API_TOKEN` reaches the deploy
+- `prod` protected by its own rules, since this workflow can't do that. It deploys only tags whose commit is on main, but a pushed branch or tag runs its own version of the calling workflow, which can use `prod` and its token directly. Either:
+  - limit `prod`'s deployment branches and tags to the tag pattern `v*`, and add a tag ruleset that lets only maintainers create, update or delete `v*` tags, or
+  - require reviewers for `prod`
 
 Inputs:
 
@@ -44,7 +49,7 @@ Inputs:
 - node-version -- If specified, sets up this Node.js version and runs `npm ci --ignore-scripts` before deploying, for a `deploy.sh` that builds with npm. Defaults to none.
 - go-version-file -- If specified, sets up the Go version in this file (e.g. `go.mod`) before deploying, for a `deploy.sh` that builds with Go. Defaults to none.
 
-Example, with the repo's own tests first. The `edited` type tests a stacked pull request again when its base changes to main.
+Example, with the repo's own tests first:
 
 ```yaml
 name: Test and deploy
@@ -52,6 +57,9 @@ name: Test and deploy
 on:
   pull_request:
     branches: [main]
+    # edited tests a stacked pull request again when its base changes to main.
+    # Other edits, such as to the title, test it again too: a test job skipped
+    # by an `if` would count as a passing check, even after the tests failed.
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
@@ -63,8 +71,6 @@ permissions:
 
 jobs:
   test:
-    # Edits other than a base change (e.g. to the title) don't change the code.
-    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
