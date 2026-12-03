@@ -1,0 +1,101 @@
+name: Test and deploy
+
+# Pull requests are only tested. Merges to main deploy to dev, with triggers
+# disabled, and v* tags deploy to prod. To try a branch on dev before merging,
+# run this workflow on it by hand.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run check
+      # The NetSuite tests run against sil-org/netsuite-mock, which
+      # run-integration-tests.sh installs with `go install` and starts.
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27'
+      - run: npm run test:integration
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'prod' || 'dev' }}
+    concurrency:
+      group: deploy-${{ github.event_name == 'push' && github.ref_type == 'tag' && 'prod' || 'dev' }}
+      cancel-in-progress: false
+      # Keep every waiting deploy, not just the newest to start waiting: an older
+      # commit could otherwise replace the latest one's deploy and then skip itself.
+      queue: max
+    env:
+      KESTRACTL_VERSION: 3.7.2
+      KESTRACTL_HOST: ${{ vars.KESTRA_HOST }}
+      KESTRACTL_TENANT: ${{ vars.KESTRA_TENANT }}
+      KESTRACTL_TOKEN: ${{ secrets.KESTRA_API_TOKEN }}
+      KESTRACTL_VERSION_CHECK_DISABLED: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+
+      - name: Install kestractl
+        working-directory: ${{ runner.temp }}
+        run: |
+          file="kestractl_${KESTRACTL_VERSION}_linux_amd64"
+          base="https://github.com/kestra-io/kestractl/releases/download/v${KESTRACTL_VERSION}"
+          curl -fsSLO --proto '=https' --tlsv1.2 "$base/$file"
+          curl -fsSLO --proto '=https' --tlsv1.2 "$base/checksums.txt"
+          grep " ${file}\$" checksums.txt | sha256sum --check -
+          mkdir -p bin
+          install -m 755 "$file" bin/kestractl
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+
+      - name: Deploy ${{ github.ref_name }} to dev
+        if: github.event_name == 'workflow_dispatch'
+        run: scripts/deploy.sh dev --disable-triggers
+
+      # Runs can reach this step out of order (e.g. after a slower test job), so
+      # deploy only the commit still at the tip of main.
+      - name: Deploy main to dev
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        run: |
+          git fetch --no-tags --depth=1 origin refs/heads/main
+          if [ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]; then
+            echo "::notice::Skipping the dev deploy: $GITHUB_SHA is no longer the tip of main."
+            exit 0
+          fi
+          scripts/deploy.sh dev --disable-triggers
+
+      # Anyone who can push can tag any commit, so deploy a tag only if main
+      # has its commit. To roll back prod, re-run an earlier tag's deploy job
+      # (GitHub allows that for 30 days), or revert on main and tag that.
+      - name: Deploy ${{ github.ref_name }} to prod
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          git fetch --no-tags --unshallow origin refs/heads/main
+          if ! git merge-base --is-ancestor HEAD FETCH_HEAD; then
+            echo "::error::Not deploying $GITHUB_REF_NAME to prod: its commit isn't on main."
+            exit 1
+          fi
+          scripts/deploy.sh prod
