@@ -17,6 +17,11 @@ on:
         required: false
         type: string
         default: ''
+      go-version-file:
+        description: 'Path to the go.mod or go.work file whose Go version to set up, for a deploy script that builds with Go. Empty to skip.'
+        required: false
+        type: string
+        default: ''
     secrets:
       KESTRA_API_TOKEN:
         description: 'Kestra API token, usually set on the dev and prod environments. Pass it with `secrets: inherit`.'
@@ -53,6 +58,10 @@ jobs:
           cache: npm
       - if: inputs.node-version != ''
         run: npm ci --ignore-scripts
+      - if: inputs.go-version-file != ''
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
 
       - name: Install kestractl
         working-directory: ${{ runner.temp }}

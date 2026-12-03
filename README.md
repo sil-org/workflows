@@ -42,6 +42,7 @@ Inputs:
 
 - kestractl-version -- Version of kestractl to install. Defaults to 3.7.2.
 - node-version -- If specified, sets up this Node.js version and runs `npm ci --ignore-scripts` before deploying, for a `deploy.sh` that builds with npm. Defaults to none.
+- go-version-file -- If specified, sets up the Go version in this file (e.g. `go.mod`) before deploying, for a `deploy.sh` that builds with Go. Defaults to none.
 
 Example, with the repo's own tests first. The `edited` type tests a stacked pull request again when its base changes to main.
 
