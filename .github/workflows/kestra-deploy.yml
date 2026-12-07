@@ -32,8 +32,12 @@ permissions:
 
 jobs:
   deploy:
-    # Only pushes and manual runs deploy, even if the caller calls this on other events.
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # Only pushes to main, pushed v* tags and manual runs deploy, even if the
+    # caller calls this on other events, branches or tags.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     timeout-minutes: ${{ fromJSON(vars.DEFAULT_JOB_TIMEOUT_MINUTES || '15') }}
     environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'prod' || 'dev' }}
@@ -50,6 +54,21 @@ jobs:
       KESTRACTL_TOKEN: ${{ secrets.KESTRA_API_TOKEN }}
       KESTRACTL_VERSION_CHECK_DISABLED: "true"
     steps:
+      # Without this, kestractl fails on an empty token with an error that
+      # doesn't name the setting, and an empty host becomes localhost.
+      - name: Check the Kestra settings
+        env:
+          DEPLOY_ENV: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'prod' || 'dev' }}
+        run: |
+          missing=""
+          [ -n "$KESTRACTL_HOST" ] || missing="$missing, variable KESTRA_HOST"
+          [ -n "$KESTRACTL_TENANT" ] || missing="$missing, variable KESTRA_TENANT"
+          [ -n "$KESTRACTL_TOKEN" ] || missing="$missing, secret KESTRA_API_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing from the $DEPLOY_ENV environment:${missing#,}. Set them under Settings > Environments > $DEPLOY_ENV. A secret set there also needs 'secrets: inherit' on the calling job."
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
       - if: inputs.node-version != ''
         uses: actions/setup-node@v7
@@ -91,9 +110,13 @@ jobs:
           fi
           scripts/deploy.sh dev --disable-triggers
 
-      # Anyone who can push can tag any commit, so deploy a tag only if main
-      # has its commit. To roll back prod, re-run an earlier tag's deploy job
-      # (GitHub allows that for 30 days), or revert on main and tag that.
+      # Deploy a tag only if main has its commit, in case it was put on the wrong
+      # one. This can't keep anyone who can push out of prod, since a pushed
+      # branch or tag runs its own version of the calling workflow; the prod
+      # environment's rules must do that (see the README).
+      # Tags deploy in the order their tests finish, not the order they were
+      # pushed. To roll back prod, re-run an earlier tag's deploy job (GitHub
+      # allows that for 30 days), or revert on main and tag that.
       - name: Deploy ${{ github.ref_name }} to prod
         if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |
