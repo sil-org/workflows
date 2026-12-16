@@ -8,23 +8,23 @@ on:
   workflow_call:
     inputs:
       kestractl-version:
-        description: 'Version of kestractl to install'
+        description: "Version of kestractl to install"
         required: false
         type: string
-        default: '3.7.2'
+        default: "3.7.2"
       node-version:
-        description: 'Node.js version to set up, with `npm ci --ignore-scripts`, for a deploy script that builds with npm. Empty to skip.'
+        description: "Node.js version to set up, with `npm ci --ignore-scripts`, for a deploy script that builds with npm. Empty to skip."
         required: false
         type: string
-        default: ''
+        default: ""
       go-version-file:
-        description: 'Path to the go.mod or go.work file whose Go version to set up, for a deploy script that builds with Go. Empty to skip.'
+        description: "Path to the go.mod or go.work file whose Go version to set up, for a deploy script that builds with Go. Empty to skip."
         required: false
         type: string
-        default: ''
+        default: ""
     secrets:
       KESTRA_API_TOKEN:
-        description: 'Kestra API token, usually set on the dev and prod environments. Pass it with `secrets: inherit`.'
+        description: "Kestra API token, usually set on the dev and prod environments. Pass it with `secrets: inherit`."
         required: false
 
 permissions:
@@ -96,7 +96,7 @@ jobs:
 
       - name: Deploy ${{ github.ref_name }} to dev
         if: github.event_name == 'workflow_dispatch'
-        run: scripts/deploy.sh dev --disable-triggers
+        run: scripts/deploy.sh dev --editable --disable-triggers
 
       # Runs can reach this step out of order (e.g. after a slower test job), so
       # deploy only the commit still at the tip of main.
@@ -108,7 +108,7 @@ jobs:
             echo "::notice::Skipping the dev deploy: $GITHUB_SHA is no longer the tip of main."
             exit 0
           fi
-          scripts/deploy.sh dev --disable-triggers
+          scripts/deploy.sh dev --editable --disable-triggers
 
       # Deploy a tag only if main has its commit, in case it was put on the wrong
       # one. This can't keep anyone who can push out of prod, since a pushed
